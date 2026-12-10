@@ -1,6 +1,12 @@
 
-from rest_framework import generics, status
+import os
+import logging
+
+from django.http import FileResponse
+from rest_framework import generics, status, filters
 from rest_framework.response import Response
+from rest_framework.exceptions import NotFound
+
 from .models import Document
 from .serializers import DocumentSerializer
 from .extractors import (
@@ -9,14 +15,40 @@ from .extractors import (
     extract_image_text
 )
 
+logger = logging.getLogger(__name__)
+
 
 class DocumentListView(generics.ListCreateAPIView):
     queryset = Document.objects.all().order_by('-uploaded_at')
     serializer_class = DocumentSerializer
 
+    filter_backends = [
+        filters.SearchFilter,
+        filters.OrderingFilter
+    ]
+
+    search_fields = ['title']
+    ordering_fields = ['uploaded_at', 'title']
+    ordering = ['-uploaded_at']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+
+        file_type = self.request.query_params.get('file_type')
+        status_filter = self.request.query_params.get('status')
+
+        if file_type:
+            queryset = queryset.filter(file_type__iexact=file_type)
+
+        if status_filter:
+            queryset = queryset.filter(status__iexact=status_filter)
+
+        return queryset
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
         document = serializer.save()
 
         try:
@@ -25,10 +57,13 @@ class DocumentListView(generics.ListCreateAPIView):
 
             if extension == 'pdf':
                 extracted_text = extract_pdf_text(file_path)
+
             elif extension == 'docx':
                 extracted_text = extract_docx_text(file_path)
+
             elif extension in ['jpg', 'jpeg', 'png']:
                 extracted_text = extract_image_text(file_path)
+
             else:
                 extracted_text = ''
 
@@ -36,12 +71,54 @@ class DocumentListView(generics.ListCreateAPIView):
             document.save(update_fields=['extracted_text'])
 
             return Response({
+                'message': 'Document uploaded and processed successfully.',
                 'document': DocumentSerializer(document).data,
                 'extracted_text': extracted_text
             }, status=status.HTTP_201_CREATED)
 
-        except Exception as error:
+        except Exception:
+            logger.exception(
+                "OCR processing failed for document ID %s",
+                document.id
+            )
+
             return Response({
+                'message': 'Document uploaded, but text extraction failed.',
                 'document': DocumentSerializer(document).data,
-                'error': str(error)
-            }, status=status.HTTP_400_BAD_REQUEST)
+                'extracted_text': None,
+                'error': 'Unable to extract text. Please try again.'
+            }, status=status.HTTP_201_CREATED)
+
+
+class DocumentDetailView(generics.RetrieveAPIView):
+    queryset = Document.objects.all()
+    serializer_class = DocumentSerializer
+
+
+class DocumentDownloadView(generics.GenericAPIView):
+    queryset = Document.objects.all()
+
+    def get(self, request, *args, **kwargs):
+        document = self.get_object()
+
+        try:
+            filename = os.path.basename(document.file.name)
+
+            return FileResponse(
+                document.file.open('rb'),
+                as_attachment=True,
+                filename=filename
+            )
+
+        except (FileNotFoundError, ValueError):
+            raise NotFound('Document file is missing.')
+
+
+class DocumentDeleteView(generics.DestroyAPIView):
+    queryset = Document.objects.all()
+
+    def perform_destroy(self, instance):
+        if instance.file:
+            instance.file.delete(save=False)
+
+        instance.delete()
