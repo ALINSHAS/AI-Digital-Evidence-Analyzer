@@ -1,166 +1,144 @@
 
-import { useEffect, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import API from '../api/axios'
-import Navbar from '../components/Navbar'
-
-function AnalysisReport({ text }) {
-  if (!text) return <p>No AI analysis available.</p>
-
-  return (
-    <div className="analysis-report">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          h1: ({ children }) => (
-            <h3 className="mt-4 mb-3 text-primary">{children}</h3>
-          ),
-          h2: ({ children }) => (
-            <h4 className="mt-4 mb-3 border-bottom pb-2">{children}</h4>
-          ),
-          h3: ({ children }) => (
-            <h5 className="mt-3 mb-2">{children}</h5>
-          ),
-          strong: ({ children }) => (
-            <strong className="text-dark fw-bold">{children}</strong>
-          ),
-          table: ({ children }) => (
-            <div className="table-responsive my-3">
-              <table className="table table-bordered table-striped table-hover">
-                {children}
-              </table>
-            </div>
-          ),
-          th: ({ children }) => (
-            <th className="table-primary">{children}</th>
-          ),
-          li: ({ children }) => (
-            <li className="mb-2">{children}</li>
-          ),
-          blockquote: ({ children }) => (
-            <blockquote className="border-start border-4 ps-3 py-2 my-3 bg-light">
-              {children}
-            </blockquote>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  )
+const checkPageSpace = (height = 10) => {
+  if (y + height > pageHeight - 22) {
+    pdf.addPage()
+    y = 22
+  }
 }
 
-function EvidenceDetails() {
-  const { id } = useParams()
-  const [document, setDocument] = useState(null)
-  const [loading, setLoading] = useState(true)
+const addHeading = (text, level = 2) => {
+  const fontSize = level === 1 ? 17 : level === 2 ? 13 : 11
+  const lineHeight = fontSize * 0.5
 
-  useEffect(() => {
-    API.get(`documents/${id}/`)
-      .then(response => setDocument(response.data))
-      .catch(error => console.error(error))
-      .finally(() => setLoading(false))
-  }, [id])
+  pdf.setFont('helvetica', 'bold')
+  pdf.setFontSize(fontSize)
 
-  if (loading) {
-    return <p className="container mt-4">Loading...</p>
+  const lines = pdf.splitTextToSize(
+    cleanMarkdown(text),
+    contentWidth
+  )
+
+  checkPageSpace(lines.length * lineHeight + 10)
+
+  pdf.setTextColor(...colors.primary)
+  pdf.text(lines, margin, y)
+
+  y += lines.length * lineHeight + 5
+
+  if (level === 2) {
+    pdf.setDrawColor(...colors.border)
+    pdf.line(margin, y - 2, pageWidth - margin, y - 2)
+    y += 3
   }
+}
 
-  if (!document) {
-    return (
-      <>
-        <Navbar />
-        <div className="container mt-4">
-          Document not found.
-        </div>
-      </>
+const addParagraph = (text) => {
+  const cleaned = cleanMarkdown(text)
+  if (!cleaned) return
+
+  pdf.setFont('helvetica', 'normal')
+  pdf.setFontSize(9.5)
+  pdf.setTextColor(...colors.dark)
+
+  const lines = pdf.splitTextToSize(
+    cleaned,
+    contentWidth - 2
+  )
+
+  const lineHeight = 4.8
+
+  lines.forEach(line => {
+    checkPageSpace(lineHeight)
+    pdf.text(line, margin + 1, y)
+    y += lineHeight
+  })
+
+  y += 3
+}
+
+const addBullet = (text, numbered = false) => {
+  const cleaned = cleanMarkdown(text)
+  if (!cleaned) return
+
+  pdf.setFont('helvetica', 'normal')
+  pdf.setFontSize(9.5)
+  pdf.setTextColor(...colors.dark)
+
+  const lines = pdf.splitTextToSize(
+    cleaned,
+    contentWidth - 10
+  )
+
+  lines.forEach((line, index) => {
+    checkPageSpace(5)
+
+    if (index === 0) {
+      pdf.setFont('helvetica', 'bold')
+      pdf.text(numbered ? '•' : '–', margin + 2, y)
+      pdf.setFont('helvetica', 'normal')
+    }
+
+    pdf.text(line, margin + 9, y)
+    y += 5
+  })
+
+  y += 2
+}
+
+const addTable = (rows) => {
+  if (!rows.length) return
+
+  const parsedRows = rows
+    .map(row =>
+      row.trim()
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map(cell => cleanMarkdown(cell.trim()))
     )
-  }
+    .filter(row =>
+      !row.every(cell => /^:?-{3,}:?$/.test(cell))
+    )
 
-  return (
-    <>
-      <Navbar />
+  if (parsedRows.length < 2) return
 
-      <div className="container mt-5 mb-5">
+  checkPageSpace(25)
 
-        <h2 className="fw-bold mb-3">{document.title}</h2>
+  autoTable(pdf, {
+    startY: y,
+    head: [parsedRows[0]],
+    body: parsedRows.slice(1),
+    theme: 'grid',
+    tableWidth: 'auto',
+    margin: {
+      left: margin,
+      right: margin,
+      top: 22,
+      bottom: 22
+    },
+    styles: {
+      font: 'helvetica',
+      fontSize: 7,
+      cellPadding: 2.5,
+      overflow: 'linebreak',
+      cellWidth: 'wrap',
+      valign: 'top',
+      textColor: colors.dark,
+      lineColor: colors.border,
+      lineWidth: 0.2
+    },
+    headStyles: {
+      fillColor: colors.primary,
+      textColor: colors.white,
+      fontStyle: 'bold'
+    },
+    alternateRowStyles: {
+      fillColor: colors.light
+    },
+    horizontalPageBreak: true,
+    horizontalPageBreakRepeat: 0,
+    rowPageBreak: 'auto'
+  })
 
-        <Link to="/evidence" className="btn btn-secondary mb-3">
-          Back to Evidence List
-        </Link>
-
-        <Link to="/" className="btn btn-outline-primary mb-3 ms-2">
-          Dashboard
-        </Link>
-
-        {/* Document Information */}
-        <div className="card mt-3 shadow-sm">
-          <div className="card-header fw-bold">
-            Document Information
-          </div>
-
-          <div className="card-body">
-            <p>
-              <strong>File Type:</strong> {document.file_type}
-            </p>
-
-            <p>
-              <strong>Status:</strong> {document.status}
-            </p>
-
-            <p>
-              <strong>Uploaded:</strong>{' '}
-              {new Date(document.uploaded_at).toLocaleString()}
-            </p>
-          </div>
-        </div>
-
-        {/* Extracted Text */}
-        <div className="card mt-4 shadow-sm">
-          <div className="card-header fw-bold">
-            Extracted Evidence Text
-          </div>
-
-          <div className="card-body">
-            {document.extracted_text ? (
-              <div
-                className="evidence-text"
-                style={{
-                  whiteSpace: 'pre-wrap',
-                  overflowWrap: 'anywhere',
-                  lineHeight: '1.8',
-                  fontFamily: 'Arial, sans-serif',
-                  backgroundColor: '#f8f9fa',
-                  padding: '20px',
-                  borderRadius: '8px'
-                }}
-              >
-                {document.extracted_text}
-              </div>
-            ) : (
-              <p className="text-muted">
-                No text extracted from this document.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Gemini AI Analysis */}
-        <div className="card mt-4 mb-5 shadow-sm">
-          <div className="card-header fw-bold">
-            Gemini AI Forensic Analysis
-          </div>
-
-          <div className="card-body">
-            <AnalysisReport text={document.ai_analysis} />
-          </div>
-        </div>
-
-      </div>
-    </>
-  )
+  y = pdf.lastAutoTable.finalY + 8
 }
-
-export default EvidenceDetails
