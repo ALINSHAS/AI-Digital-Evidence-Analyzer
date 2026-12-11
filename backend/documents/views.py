@@ -7,7 +7,6 @@ from rest_framework import generics, status, filters
 from rest_framework.response import Response
 from rest_framework.exceptions import NotFound
 
-from .ai_analyzer import analyze_document
 from .models import Document
 from .serializers import DocumentSerializer
 from .extractors import (
@@ -15,6 +14,7 @@ from .extractors import (
     extract_docx_text,
     extract_image_text
 )
+from .ai_analyzer import analyze_document
 
 logger = logging.getLogger(__name__)
 
@@ -52,37 +52,43 @@ class DocumentListView(generics.ListCreateAPIView):
 
         document = serializer.save()
 
-        # Step 1: Extract text
         try:
             file_path = document.file.path
             extension = document.file.name.lower().rsplit('.', 1)[-1]
 
+            image_path = None
+
             if extension == 'pdf':
                 extracted_text = extract_pdf_text(file_path)
+
             elif extension == 'docx':
                 extracted_text = extract_docx_text(file_path)
+
             elif extension in ['jpg', 'jpeg', 'png']:
                 extracted_text = extract_image_text(file_path)
-            else:
-                extracted_text = ''
+                image_path = file_path
 
-            if not extracted_text.strip():
+            else:
+                raise ValueError('Unsupported file format.')
+
+            if not extracted_text.strip() and not image_path:
                 document.status = 'Failed'
                 document.save(update_fields=['status'])
 
                 return Response({
                     'message': 'Document uploaded, but no text could be extracted.',
                     'document': DocumentSerializer(document).data,
-                    'extracted_text': extracted_text,
+                    'extracted_text': '',
                     'ai_analysis': None
                 }, status=status.HTTP_201_CREATED)
 
             document.extracted_text = extracted_text
-            document.save(update_fields=['extracted_text'])
+            document.status = 'Processing'
+            document.save(update_fields=['extracted_text', 'status'])
 
         except Exception:
             logger.exception(
-                "OCR processing failed for document ID %s",
+                "Evidence extraction failed for document ID %s",
                 document.id
             )
 
@@ -90,23 +96,31 @@ class DocumentListView(generics.ListCreateAPIView):
             document.save(update_fields=['status'])
 
             return Response({
-                'message': 'Document uploaded, but text extraction failed.',
+                'message': 'Document uploaded, but evidence extraction failed.',
                 'document': DocumentSerializer(document).data,
-                'extracted_text': None,
-                'ai_analysis': None,
-                'error': 'Unable to extract text. Please try again.'
+                'error': 'Unable to process the uploaded file.'
             }, status=status.HTTP_201_CREATED)
 
-        # Step 2: Gemini AI analysis
+        # Gemini text and original image analysis
         try:
-            ai_result = analyze_document(extracted_text)
+            ai_result = analyze_document(
+                extracted_text,
+                image_path=image_path
+            )
 
             if not ai_result or not ai_result.strip():
-                raise ValueError('AI returned an empty analysis.')
+                raise ValueError('Gemini returned an empty analysis.')
 
             document.ai_analysis = ai_result
             document.status = 'Completed'
             document.save(update_fields=['ai_analysis', 'status'])
+
+            return Response({
+                'message': 'Evidence extracted and AI forensic analysis completed.',
+                'document': DocumentSerializer(document).data,
+                'extracted_text': extracted_text,
+                'ai_analysis': ai_result
+            }, status=status.HTTP_201_CREATED)
 
         except Exception:
             logger.exception(
@@ -114,24 +128,16 @@ class DocumentListView(generics.ListCreateAPIView):
                 document.id
             )
 
-            document.status = 'Failed'
+            document.status = 'Completed'
             document.save(update_fields=['status'])
 
             return Response({
-                'message': 'Text extracted, but AI analysis failed.',
+                'message': 'Evidence extracted, but AI analysis failed.',
                 'document': DocumentSerializer(document).data,
                 'extracted_text': extracted_text,
                 'ai_analysis': None,
-                'error': 'AI analysis could not be completed.'
+                'ai_analysis_error': 'AI analysis failed. Check the Django terminal.'
             }, status=status.HTTP_201_CREATED)
-
-        # Step 3: Return results
-        return Response({
-            'message': 'Document uploaded and analyzed successfully.',
-            'document': DocumentSerializer(document).data,
-            'extracted_text': extracted_text,
-            'ai_analysis': document.ai_analysis
-        }, status=status.HTTP_201_CREATED)
 
 
 class DocumentDetailView(generics.RetrieveAPIView):
