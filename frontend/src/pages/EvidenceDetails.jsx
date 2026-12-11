@@ -1,78 +1,53 @@
 
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import API from '../api/axios'
 import Navbar from '../components/Navbar'
-
-function formatLine(line, index) {
-  const severityMatch = line.match(/\b(HIGH|MEDIUM|LOW|INFORMATIONAL)\b/i)
-
-  const parts = line.split(/(\*\*.*?\*\*)/g)
-
-  return (
-    <div key={index} className="mb-2">
-      {severityMatch && (
-        <span className={`badge me-2 ${
-          severityMatch[0].toUpperCase() === 'HIGH'
-            ? 'bg-danger'
-            : severityMatch[0].toUpperCase() === 'MEDIUM'
-            ? 'bg-warning text-dark'
-            : severityMatch[0].toUpperCase() === 'LOW'
-            ? 'bg-success'
-            : 'bg-info text-dark'
-        }`}>
-          {severityMatch[0].toUpperCase()}
-        </span>
-      )}
-
-      {parts.map((part, i) =>
-        part.startsWith('**') && part.endsWith('**')
-          ? <strong key={i}>{part.slice(2, -2)}</strong>
-          : part
-      )}
-    </div>
-  )
-}
 
 function AnalysisReport({ text }) {
   if (!text) return <p>No AI analysis available.</p>
 
   return (
     <div className="analysis-report">
-      {text.split('\n').map((line, index) => {
-        const trimmed = line.trim()
-
-        if (!trimmed) return <div key={index} className="mb-2" />
-
-        if (trimmed.startsWith('### '))
-          return <h5 key={index} className="mt-4 mb-3 text-primary">
-            {trimmed.replace(/^#+\s*/, '')}
-          </h5>
-
-        if (trimmed.startsWith('## '))
-          return <h4 key={index} className="mt-4 mb-3">
-            {trimmed.replace(/^#+\s*/, '')}
-          </h4>
-
-        if (trimmed.startsWith('# '))
-          return <h3 key={index} className="mt-4 mb-3">
-            {trimmed.replace(/^#+\s*/, '')}
-          </h3>
-
-        if (/^[-*]\s/.test(trimmed))
-          return (
-            <ul key={index} className="mb-2">
-              <li>{formatLine(trimmed.replace(/^[-*]\s/, ''), index)}</li>
-            </ul>
-          )
-
-        if (/^(\d+\.)\s/.test(trimmed))
-          return <h5 key={index} className="mt-3">
-            {trimmed}
-          </h5>
-
-        return formatLine(trimmed, index)
-      })}
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          h1: ({ children }) => (
+            <h3 className="mt-4 mb-3 text-primary">{children}</h3>
+          ),
+          h2: ({ children }) => (
+            <h4 className="mt-4 mb-3 border-bottom pb-2">{children}</h4>
+          ),
+          h3: ({ children }) => (
+            <h5 className="mt-3 mb-2">{children}</h5>
+          ),
+          strong: ({ children }) => (
+            <strong className="text-dark fw-bold">{children}</strong>
+          ),
+          table: ({ children }) => (
+            <div className="table-responsive my-3">
+              <table className="table table-bordered table-striped table-hover">
+                {children}
+              </table>
+            </div>
+          ),
+          th: ({ children }) => (
+            <th className="table-primary">{children}</th>
+          ),
+          li: ({ children }) => (
+            <li className="mb-2">{children}</li>
+          ),
+          blockquote: ({ children }) => (
+            <blockquote className="border-start border-4 ps-3 py-2 my-3 bg-light">
+              {children}
+            </blockquote>
+          ),
+        }}
+      >
+        {text}
+      </ReactMarkdown>
     </div>
   )
 }
@@ -89,13 +64,17 @@ function EvidenceDetails() {
       .finally(() => setLoading(false))
   }, [id])
 
-  if (loading) return <p className="container mt-4">Loading...</p>
+  if (loading) {
+    return <p className="container mt-4">Loading...</p>
+  }
 
   if (!document) {
     return (
       <>
         <Navbar />
-        <div className="container mt-4">Document not found.</div>
+        <div className="container mt-4">
+          Document not found.
+        </div>
       </>
     )
   }
@@ -104,8 +83,9 @@ function EvidenceDetails() {
     <>
       <Navbar />
 
-      <div className="container mt-5">
-        <h2>{document.title}</h2>
+      <div className="container mt-5 mb-5">
+
+        <h2 className="fw-bold mb-3">{document.title}</h2>
 
         <Link to="/evidence" className="btn btn-secondary mb-3">
           Back to Evidence List
@@ -115,35 +95,69 @@ function EvidenceDetails() {
           Dashboard
         </Link>
 
-        <div className="card mt-3">
+        {/* Document Information */}
+        <div className="card mt-3 shadow-sm">
           <div className="card-header fw-bold">
             Document Information
           </div>
+
           <div className="card-body">
-            <p><strong>File Type:</strong> {document.file_type}</p>
-            <p><strong>Status:</strong> {document.status}</p>
+            <p>
+              <strong>File Type:</strong> {document.file_type}
+            </p>
+
+            <p>
+              <strong>Status:</strong> {document.status}
+            </p>
+
+            <p>
+              <strong>Uploaded:</strong>{' '}
+              {new Date(document.uploaded_at).toLocaleString()}
+            </p>
           </div>
         </div>
 
-        <div className="card mt-4">
+        {/* Extracted Text */}
+        <div className="card mt-4 shadow-sm">
           <div className="card-header fw-bold">
             Extracted Evidence Text
           </div>
+
           <div className="card-body">
-            <pre className="text-wrap">
-              {document.extracted_text || 'No text extracted.'}
-            </pre>
+            {document.extracted_text ? (
+              <div
+                className="evidence-text"
+                style={{
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                  lineHeight: '1.8',
+                  fontFamily: 'Arial, sans-serif',
+                  backgroundColor: '#f8f9fa',
+                  padding: '20px',
+                  borderRadius: '8px'
+                }}
+              >
+                {document.extracted_text}
+              </div>
+            ) : (
+              <p className="text-muted">
+                No text extracted from this document.
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="card mt-4 mb-5">
+        {/* Gemini AI Analysis */}
+        <div className="card mt-4 mb-5 shadow-sm">
           <div className="card-header fw-bold">
             Gemini AI Forensic Analysis
           </div>
+
           <div className="card-body">
             <AnalysisReport text={document.ai_analysis} />
           </div>
         </div>
+
       </div>
     </>
   )
